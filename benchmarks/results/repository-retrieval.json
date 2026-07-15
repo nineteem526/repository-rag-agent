@@ -1,0 +1,464 @@
+{
+  "schema_version": 1,
+  "captured_at": "2026-07-15T08:34:07.513503+00:00",
+  "runtime": {
+    "commit": "017d19e62f4b36232f37b19ece55b7ac18e5c08f",
+    "branch": "main"
+  },
+  "retrieval": {
+    "mode": "lexical",
+    "embedding_provider": "none",
+    "embedding_fallback": false
+  },
+  "fixture": {
+    "repository_root": ".",
+    "tasks": "benchmarks\\repository_retrieval.json",
+    "repository_fingerprint": "sha256:db4ec8230ae1a0b5749afb5d57241a64a4e370d9b350f4a8511be76bf5084758"
+  },
+  "summary": {
+    "task_count": 8,
+    "hit_at_1": 0.5,
+    "hit_at_3": 1.0,
+    "hit_at_5": 1.0,
+    "mrr": 0.75,
+    "average_latency_ms": 67.21,
+    "index_build_ms": 47.82,
+    "incremental_refresh_ms": 26.399,
+    "indexed_files": 12,
+    "chunks": 115
+  },
+  "incremental_stats": {
+    "status": "ready",
+    "index_path": ".repo-rag\\index\\repository.db",
+    "file_count": 12,
+    "chunk_count": 115,
+    "stale_file_count": 0,
+    "retrieval_mode": "lexical",
+    "embedding_provider": "none",
+    "embedding_fallback": false,
+    "repository_fingerprint": "sha256:db4ec8230ae1a0b5749afb5d57241a64a4e370d9b350f4a8511be76bf5084758",
+    "added_files": 0,
+    "updated_files": 0,
+    "unchanged_files": 12,
+    "removed_files": 0,
+    "duration_ms": 26.322
+  },
+  "rows": [
+    {
+      "id": "safe-scan",
+      "query": "workspace scanner rejects path traversal and ignores binary dependency directories",
+      "expected_file": "repo_rag/scanner.py",
+      "expected_symbol": "RepositoryScanner",
+      "category": "safety",
+      "rank": 2,
+      "hit_at_1": false,
+      "hit_at_3": true,
+      "hit_at_5": true,
+      "reciprocal_rank": 0.5,
+      "symbol_hit_at_5": true,
+      "latency_ms": 62.304,
+      "failure_reason": "",
+      "results": [
+        {
+          "path": "tests/test_repository_rag.py",
+          "start_line": 90,
+          "end_line": 94,
+          "symbol_name": "test_index_rejects_workspace_escape",
+          "score": 1.0
+        },
+        {
+          "path": "repo_rag/scanner.py",
+          "start_line": 80,
+          "end_line": 93,
+          "symbol_name": "RepositoryScanner.scan",
+          "score": 0.9103
+        },
+        {
+          "path": "repo_rag/scanner.py",
+          "start_line": 64,
+          "end_line": 130,
+          "symbol_name": "RepositoryScanner",
+          "score": 0.705199
+        },
+        {
+          "path": "repo_rag/scanner.py",
+          "start_line": 70,
+          "end_line": 78,
+          "symbol_name": "RepositoryScanner.resolve",
+          "score": 0.68906
+        },
+        {
+          "path": "repo_rag/scanner.py",
+          "start_line": 127,
+          "end_line": 130,
+          "symbol_name": "RepositoryScanner._supported",
+          "score": 0.658181
+        }
+      ]
+    },
+    {
+      "id": "ast-chunking",
+      "query": "parse Python classes functions methods into line addressable chunks",
+      "expected_file": "repo_rag/chunking.py",
+      "expected_symbol": "chunk_file",
+      "category": "chunking",
+      "rank": 2,
+      "hit_at_1": false,
+      "hit_at_3": true,
+      "hit_at_5": true,
+      "reciprocal_rank": 0.5,
+      "symbol_hit_at_5": false,
+      "latency_ms": 65.569,
+      "failure_reason": "",
+      "results": [
+        {
+          "path": "tests/test_repository_rag.py",
+          "start_line": 48,
+          "end_line": 56,
+          "symbol_name": "test_invalid_python_falls_back_to_overlapping_line_chunks",
+          "score": 1.0
+        },
+        {
+          "path": "repo_rag/chunking.py",
+          "start_line": 34,
+          "end_line": 63,
+          "symbol_name": "_line_chunks",
+          "score": 0.720682
+        },
+        {
+          "path": "tests/test_repository_rag.py",
+          "start_line": 37,
+          "end_line": 45,
+          "symbol_name": "test_python_ast_chunking_records_class_function_and_method_symbols",
+          "score": 0.505156
+        },
+        {
+          "path": "repo_rag/chunking.py",
+          "start_line": 1,
+          "end_line": 80,
+          "symbol_name": "module",
+          "score": 0.467719
+        },
+        {
+          "path": "repo_rag/index.py",
+          "start_line": 199,
+          "end_line": 234,
+          "symbol_name": "RepositoryIndex._replace_file",
+          "score": 0.462051
+        }
+      ]
+    },
+    {
+      "id": "incremental-refresh",
+      "query": "incremental index update handles added modified unchanged and removed files",
+      "expected_file": "repo_rag/index.py",
+      "expected_symbol": "RepositoryIndex._sync",
+      "category": "freshness",
+      "rank": 1,
+      "hit_at_1": true,
+      "hit_at_3": true,
+      "hit_at_5": true,
+      "reciprocal_rank": 1.0,
+      "symbol_hit_at_5": true,
+      "latency_ms": 63.441,
+      "failure_reason": "",
+      "results": [
+        {
+          "path": "repo_rag/index.py",
+          "start_line": 163,
+          "end_line": 197,
+          "symbol_name": "RepositoryIndex._sync",
+          "score": 1.0
+        },
+        {
+          "path": "tests/test_repository_rag.py",
+          "start_line": 72,
+          "end_line": 87,
+          "symbol_name": "test_modified_and_deleted_files_are_incrementally_updated",
+          "score": 0.740649
+        },
+        {
+          "path": "repo_rag/index.py",
+          "start_line": 135,
+          "end_line": 214,
+          "symbol_name": "RepositoryIndex",
+          "score": 0.672713
+        },
+        {
+          "path": "tests/test_repository_rag.py",
+          "start_line": 59,
+          "end_line": 69,
+          "symbol_name": "test_build_and_unchanged_refresh_reuse_chunks",
+          "score": 0.607785
+        },
+        {
+          "path": "repo_rag/index.py",
+          "start_line": 137,
+          "end_line": 216,
+          "symbol_name": "module",
+          "score": 0.599495
+        }
+      ]
+    },
+    {
+      "id": "lexical-ranking",
+      "query": "TF-IDF cosine ranking with symbol and path token boosts",
+      "expected_file": "repo_rag/index.py",
+      "expected_symbol": "RepositoryIndex._lexical_scores",
+      "category": "retrieval",
+      "rank": 1,
+      "hit_at_1": true,
+      "hit_at_3": true,
+      "hit_at_5": true,
+      "reciprocal_rank": 1.0,
+      "symbol_hit_at_5": true,
+      "latency_ms": 65.262,
+      "failure_reason": "",
+      "results": [
+        {
+          "path": "repo_rag/index.py",
+          "start_line": 381,
+          "end_line": 384,
+          "symbol_name": "RepositoryIndex._tfidf",
+          "score": 1.0
+        },
+        {
+          "path": "repo_rag/index.py",
+          "start_line": 339,
+          "end_line": 418,
+          "symbol_name": "RepositoryIndex",
+          "score": 0.536093
+        },
+        {
+          "path": "repo_rag/index.py",
+          "start_line": 341,
+          "end_line": 420,
+          "symbol_name": "module",
+          "score": 0.527399
+        },
+        {
+          "path": "repo_rag/index.py",
+          "start_line": 387,
+          "end_line": 393,
+          "symbol_name": "RepositoryIndex._cosine",
+          "score": 0.42988
+        },
+        {
+          "path": "repo_rag/index.py",
+          "start_line": 352,
+          "end_line": 378,
+          "symbol_name": "RepositoryIndex._lexical_scores",
+          "score": 0.427442
+        }
+      ]
+    },
+    {
+      "id": "embedding-adapter",
+      "query": "OpenAI compatible embeddings HTTP adapter bearer authorization",
+      "expected_file": "repo_rag/embeddings.py",
+      "expected_symbol": "OpenAICompatibleEmbeddingProvider",
+      "category": "embeddings",
+      "rank": 1,
+      "hit_at_1": true,
+      "hit_at_3": true,
+      "hit_at_5": true,
+      "reciprocal_rank": 1.0,
+      "symbol_hit_at_5": true,
+      "latency_ms": 71.108,
+      "failure_reason": "",
+      "results": [
+        {
+          "path": "repo_rag/embeddings.py",
+          "start_line": 15,
+          "end_line": 16,
+          "symbol_name": "OpenAICompatibleEmbeddingProvider.identity",
+          "score": 1.0
+        },
+        {
+          "path": "repo_rag/embeddings.py",
+          "start_line": 7,
+          "end_line": 34,
+          "symbol_name": "OpenAICompatibleEmbeddingProvider",
+          "score": 0.521357
+        },
+        {
+          "path": "repo_rag/embeddings.py",
+          "start_line": 18,
+          "end_line": 34,
+          "symbol_name": "OpenAICompatibleEmbeddingProvider.embed",
+          "score": 0.501232
+        },
+        {
+          "path": "repo_rag/embeddings.py",
+          "start_line": 1,
+          "end_line": 35,
+          "symbol_name": "module",
+          "score": 0.392014
+        },
+        {
+          "path": "repo_rag/index.py",
+          "start_line": 93,
+          "end_line": 102,
+          "symbol_name": "RepositoryIndex._provider_from_config",
+          "score": 0.353031
+        }
+      ]
+    },
+    {
+      "id": "agent-tool",
+      "query": "framework neutral semantic search agent tool stable error payload",
+      "expected_file": "repo_rag/tool.py",
+      "expected_symbol": "RepositorySearchTool",
+      "category": "agent-integration",
+      "rank": 2,
+      "hit_at_1": false,
+      "hit_at_3": true,
+      "hit_at_5": true,
+      "reciprocal_rank": 0.5,
+      "symbol_hit_at_5": true,
+      "latency_ms": 70.408,
+      "failure_reason": "",
+      "results": [
+        {
+          "path": "tests/test_repository_rag.py",
+          "start_line": 157,
+          "end_line": 167,
+          "symbol_name": "test_agent_tool_returns_stable_errors_and_invalidates_files",
+          "score": 1.0
+        },
+        {
+          "path": "repo_rag/tool.py",
+          "start_line": 50,
+          "end_line": 51,
+          "symbol_name": "RepositorySearchTool._error",
+          "score": 0.920819
+        },
+        {
+          "path": "repo_rag/tool.py",
+          "start_line": 22,
+          "end_line": 51,
+          "symbol_name": "RepositorySearchTool",
+          "score": 0.887118
+        },
+        {
+          "path": "repo_rag/tool.py",
+          "start_line": 25,
+          "end_line": 26,
+          "symbol_name": "RepositorySearchTool.__init__",
+          "score": 0.838964
+        },
+        {
+          "path": "repo_rag/tool.py",
+          "start_line": 1,
+          "end_line": 51,
+          "symbol_name": "module",
+          "score": 0.751539
+        }
+      ]
+    },
+    {
+      "id": "command-line",
+      "query": "command line build refresh status search JSON output",
+      "expected_file": "repo_rag/cli.py",
+      "expected_symbol": "main",
+      "category": "cli",
+      "rank": 2,
+      "hit_at_1": false,
+      "hit_at_3": true,
+      "hit_at_5": true,
+      "reciprocal_rank": 0.5,
+      "symbol_hit_at_5": true,
+      "latency_ms": 71.295,
+      "failure_reason": "",
+      "results": [
+        {
+          "path": "tests/test_repository_rag.py",
+          "start_line": 177,
+          "end_line": 186,
+          "symbol_name": "test_cli_build_and_search_emit_json",
+          "score": 1.0
+        },
+        {
+          "path": "repo_rag/cli.py",
+          "start_line": 1,
+          "end_line": 34,
+          "symbol_name": "module",
+          "score": 0.741829
+        },
+        {
+          "path": "repo_rag/cli.py",
+          "start_line": 20,
+          "end_line": 34,
+          "symbol_name": "main",
+          "score": 0.701336
+        },
+        {
+          "path": "repo_rag/cli.py",
+          "start_line": 10,
+          "end_line": 17,
+          "symbol_name": "build_parser",
+          "score": 0.487037
+        },
+        {
+          "path": "repo_rag/index.py",
+          "start_line": 157,
+          "end_line": 161,
+          "symbol_name": "RepositoryIndex.refresh_index",
+          "score": 0.47954
+        }
+      ]
+    },
+    {
+      "id": "benchmark-report",
+      "query": "calculate Hit at K MRR latency and render Markdown benchmark report",
+      "expected_file": "repo_rag/benchmark.py",
+      "expected_symbol": "run_repository_retrieval_benchmark",
+      "category": "evaluation",
+      "rank": 1,
+      "hit_at_1": true,
+      "hit_at_3": true,
+      "hit_at_5": true,
+      "reciprocal_rank": 1.0,
+      "symbol_hit_at_5": true,
+      "latency_ms": 68.296,
+      "failure_reason": "",
+      "results": [
+        {
+          "path": "repo_rag/benchmark.py",
+          "start_line": 169,
+          "end_line": 205,
+          "symbol_name": "render_markdown",
+          "score": 1.0
+        },
+        {
+          "path": "repo_rag/benchmark.py",
+          "start_line": 57,
+          "end_line": 136,
+          "symbol_name": "run_repository_retrieval_benchmark",
+          "score": 0.993801
+        },
+        {
+          "path": "repo_rag/benchmark.py",
+          "start_line": 137,
+          "end_line": 216,
+          "symbol_name": "module",
+          "score": 0.872235
+        },
+        {
+          "path": "repo_rag/benchmark.py",
+          "start_line": 125,
+          "end_line": 166,
+          "symbol_name": "run_repository_retrieval_benchmark",
+          "score": 0.839251
+        },
+        {
+          "path": "repo_rag/benchmark.py",
+          "start_line": 69,
+          "end_line": 148,
+          "symbol_name": "module",
+          "score": 0.815765
+        }
+      ]
+    }
+  ]
+}

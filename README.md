@@ -46,6 +46,22 @@ python -m repo_rag search "workspace path validation" --cwd .
 
 索引默认写入目标仓库的 `.repo-rag/index/repository.db`，该目录应加入目标仓库的 `.gitignore`。
 
+## Benchmark
+
+在项目自身的 8 条代码定位任务上，使用纯本地 lexical retrieval 得到：
+
+| Metric | Result |
+| --- | ---: |
+| Hit@1 | 50.00% |
+| Hit@3 | 100.00% |
+| Hit@5 | 100.00% |
+| MRR | 0.7500 |
+| Average latency | 67.210 ms |
+| Full index build | 47.820 ms |
+| No-change refresh | 26.399 ms |
+
+运行环境和逐任务结果记录在 [Benchmark 报告](benchmarks/results/repository-retrieval.md)。任务定义和历史报告均从索引中排除，避免答案泄漏。
+
 ## Agent 集成
 
 ```python

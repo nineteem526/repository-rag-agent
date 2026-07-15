@@ -76,6 +76,7 @@ def run_repository_retrieval_benchmark(
             _relative_if_within(json_report, root),
             _relative_if_within(markdown_report, root),
             "benchmarks/results/*",
+            "README.md",
             "docs/design.md",
         )
         if value
