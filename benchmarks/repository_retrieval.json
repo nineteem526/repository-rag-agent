@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "tasks": [
+    {
+      "id": "safe-scan",
+      "query": "workspace scanner rejects path traversal and ignores binary dependency directories",
+      "expected_file": "repo_rag/scanner.py",
+      "expected_symbol": "RepositoryScanner",
+      "category": "safety"
+    },
+    {
+      "id": "ast-chunking",
+      "query": "parse Python classes functions methods into line addressable chunks",
+      "expected_file": "repo_rag/chunking.py",
+      "expected_symbol": "chunk_file",
+      "category": "chunking"
+    },
+    {
+      "id": "incremental-refresh",
+      "query": "incremental index update handles added modified unchanged and removed files",
+      "expected_file": "repo_rag/index.py",
+      "expected_symbol": "RepositoryIndex._sync",
+      "category": "freshness"
+    },
+    {
+      "id": "lexical-ranking",
+      "query": "TF-IDF cosine ranking with symbol and path token boosts",
+      "expected_file": "repo_rag/index.py",
+      "expected_symbol": "RepositoryIndex._lexical_scores",
+      "category": "retrieval"
+    },
+    {
+      "id": "embedding-adapter",
+      "query": "OpenAI compatible embeddings HTTP adapter bearer authorization",
+      "expected_file": "repo_rag/embeddings.py",
+      "expected_symbol": "OpenAICompatibleEmbeddingProvider",
+      "category": "embeddings"
+    },
+    {
+      "id": "agent-tool",
+      "query": "framework neutral semantic search agent tool stable error payload",
+      "expected_file": "repo_rag/tool.py",
+      "expected_symbol": "RepositorySearchTool",
+      "category": "agent-integration"
+    },
+    {
+      "id": "command-line",
+      "query": "command line build refresh status search JSON output",
+      "expected_file": "repo_rag/cli.py",
+      "expected_symbol": "main",
+      "category": "cli"
+    },
+    {
+      "id": "benchmark-report",
+      "query": "calculate Hit at K MRR latency and render Markdown benchmark report",
+      "expected_file": "repo_rag/benchmark.py",
+      "expected_symbol": "run_repository_retrieval_benchmark",
+      "category": "evaluation"
+    }
+  ]
+}
