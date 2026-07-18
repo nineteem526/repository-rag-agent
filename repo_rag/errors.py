@@ -13,6 +13,9 @@ class RetrievalDisabledError(RepositoryRetrievalError):
     code = "repository_retrieval_disabled"
 
 
+class RetrievalBusyError(RepositoryRetrievalError):
+    code = "repository_retrieval_busy"
+
+
 class RetrievalPathError(RepositoryRetrievalError):
     code = "repository_path_escape"
-

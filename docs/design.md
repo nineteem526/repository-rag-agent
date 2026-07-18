@@ -18,10 +18,19 @@ The zero-configuration ranker uses in-process TF-IDF cosine similarity. Symbol a
 
 When an OpenAI-compatible embedding provider is configured, chunk vectors are stored in SQLite. Query-time dense cosine similarity is normalized and combined with lexical scoring through `REPO_RAG_HYBRID_ALPHA`. Incomplete provider configuration falls back to lexical retrieval.
 
+## Resilience and Observability
+
+Search concurrency is bounded with a process-local semaphore. Callers wait for a configured interval and receive the stable `repository_retrieval_busy` error when capacity remains unavailable. Incremental refreshes are serialized in-process, while SQLite uses WAL mode and a configured busy timeout for concurrent readers.
+
+Embedding calls are protected by a closed/open/half-open circuit breaker. Indexing or query embedding failures do not abort lexical retrieval: the request is marked degraded, the fallback reason is returned as tool metadata, and repeated failures open the circuit until the cooldown expires.
+
+Each index writes append-only JSONL events and an atomically replaced metrics snapshot beneath its index directory. Events contain a SHA-256 query hash, latency, result count, status, and fallback/error codes, but never the raw query or API key. `RepositoryIndex.get_observability_snapshot()` exposes counters and circuit state for health checks or external log collection.
+
 ## Safety
 
 - All file paths resolve beneath the configured workspace.
 - Search `top_k` is limited to 1-20.
+- Query length and concurrent search capacity are bounded.
 - Absolute and parent-traversing path globs are rejected.
 - Snippets are capped before they cross the tool boundary.
 - API keys are never written to the database or reports.

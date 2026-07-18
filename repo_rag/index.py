@@ -1,6 +1,7 @@
 """Persistent incremental repository index and hybrid retrieval."""
 
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass
 from fnmatch import fnmatch
 import hashlib
@@ -10,11 +11,13 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import threading
 import time
 
 from .chunking import chunk_file
 from .embeddings import OpenAICompatibleEmbeddingProvider
-from .errors import IndexNotBuiltError, RetrievalDisabledError, RetrievalPathError
+from .errors import IndexNotBuiltError, RetrievalBusyError, RetrievalDisabledError, RetrievalPathError
+from .resilience import EmbeddingCircuitBreaker, RetrievalTelemetry
 from .scanner import RepositoryScanner
 
 
@@ -42,6 +45,13 @@ class RepositoryIndexConfig:
     max_chunk_lines: int = 80
     chunk_overlap: int = 12
     max_snippet_chars: int = 1200
+    max_query_chars: int = 2000
+    max_concurrent_searches: int = 4
+    concurrency_wait_ms: int = 2000
+    sqlite_busy_timeout_ms: int = 3000
+    refresh_min_interval_ms: int = 250
+    embedding_failure_threshold: int = 2
+    embedding_cooldown_seconds: int = 30
     ignore_patterns: tuple = ()
 
     @classmethod
@@ -60,6 +70,13 @@ class RepositoryIndexConfig:
             max_chunk_lines=int(os.environ.get("REPO_RAG_MAX_CHUNK_LINES", "80")),
             chunk_overlap=int(os.environ.get("REPO_RAG_CHUNK_OVERLAP", "12")),
             max_snippet_chars=int(os.environ.get("REPO_RAG_MAX_SNIPPET_CHARS", "1200")),
+            max_query_chars=int(os.environ.get("REPO_RAG_MAX_QUERY_CHARS", "2000")),
+            max_concurrent_searches=int(os.environ.get("REPO_RAG_MAX_CONCURRENT_SEARCHES", "4")),
+            concurrency_wait_ms=int(os.environ.get("REPO_RAG_CONCURRENCY_WAIT_MS", "2000")),
+            sqlite_busy_timeout_ms=int(os.environ.get("REPO_RAG_SQLITE_BUSY_TIMEOUT_MS", "3000")),
+            refresh_min_interval_ms=int(os.environ.get("REPO_RAG_REFRESH_MIN_INTERVAL_MS", "250")),
+            embedding_failure_threshold=int(os.environ.get("REPO_RAG_EMBEDDING_FAILURE_THRESHOLD", "2")),
+            embedding_cooldown_seconds=int(os.environ.get("REPO_RAG_EMBEDDING_COOLDOWN_SECONDS", "30")),
             ignore_patterns=patterns,
         )
 
@@ -85,6 +102,15 @@ class RepositoryIndex:
         )
         self.embedding_provider = embedding_provider if embedding_provider is not None else self._provider_from_config()
         self.embedding_fallback = self.config.embedding_provider not in {"", "lexical", "none"} and self.embedding_provider is None
+        self._sync_lock = threading.RLock()
+        self._last_refresh_completed = 0.0
+        self._search_slots = threading.BoundedSemaphore(max(1, int(self.config.max_concurrent_searches)))
+        self._operation_state = threading.local()
+        self.embedding_circuit = EmbeddingCircuitBreaker(
+            failure_threshold=self.config.embedding_failure_threshold,
+            cooldown_seconds=self.config.embedding_cooldown_seconds,
+        )
+        self.telemetry = RetrievalTelemetry(self.index_dir)
 
     @classmethod
     def from_env(cls, root):
@@ -105,15 +131,26 @@ class RepositoryIndex:
         if not self.config.enabled:
             raise RetrievalDisabledError("repository retrieval is disabled by REPO_RAG_ENABLED")
 
+    @contextmanager
     def _connect(self, create=True):
         if not create and not self.db_path.exists():
             raise IndexNotBuiltError("repository index not found; run `repo-rag build --cwd .`")
         self.index_dir.mkdir(parents=True, exist_ok=True)
-        connection = sqlite3.connect(self.db_path)
+        connection = sqlite3.connect(
+            self.db_path,
+            timeout=max(0.001, self.config.sqlite_busy_timeout_ms / 1000),
+            check_same_thread=False,
+        )
         connection.row_factory = sqlite3.Row
+        connection.execute(f"PRAGMA busy_timeout = {max(1, int(self.config.sqlite_busy_timeout_ms))}")
+        connection.execute("PRAGMA journal_mode = WAL")
+        connection.execute("PRAGMA synchronous = NORMAL")
         connection.execute("PRAGMA foreign_keys = ON")
         self._create_schema(connection)
-        return connection
+        try:
+            yield connection
+        finally:
+            connection.close()
 
     def _create_schema(self, connection):
         connection.executescript(
@@ -160,38 +197,80 @@ class RepositoryIndex:
             raise IndexNotBuiltError("repository index not found; run `repo-rag build --cwd .`")
         return self._sync(force=False)
 
+    def _refresh_for_search(self):
+        self._check_enabled()
+        if not self.db_path.exists():
+            raise IndexNotBuiltError("repository index not found; run `repo-rag build --cwd .`")
+        with self._sync_lock:
+            minimum_interval = max(0.0, self.config.refresh_min_interval_ms / 1000)
+            elapsed = time.monotonic() - self._last_refresh_completed
+            if self._last_refresh_completed and elapsed < minimum_interval:
+                started = time.perf_counter()
+                stats = self.get_index_stats()
+                stats.update(
+                    {
+                        "added_files": 0,
+                        "updated_files": 0,
+                        "unchanged_files": stats["file_count"],
+                        "removed_files": 0,
+                        "embedding_fallback_files": 0,
+                        "refresh_skipped": True,
+                        "duration_ms": round((time.perf_counter() - started) * 1000, 3),
+                    }
+                )
+                return stats
+            return self._sync(force=False)
+
     def _sync(self, force):
         started = time.perf_counter()
-        scanned = {item.path: item for item in self.scanner.scan()}
-        with self._connect(create=True) as connection:
-            existing = {row["path"]: dict(row) for row in connection.execute("SELECT * FROM files")}
-            removed = sorted(set(existing) - set(scanned))
-            for path in removed:
-                connection.execute("DELETE FROM files WHERE path = ?", (path,))
+        fallback_files = 0
+        with self._sync_lock:
+            scanned = {item.path: item for item in self.scanner.scan()}
+            with self._connect(create=True) as connection:
+                existing = {row["path"]: dict(row) for row in connection.execute("SELECT * FROM files")}
+                removed = sorted(set(existing) - set(scanned))
+                for path in removed:
+                    connection.execute("DELETE FROM files WHERE path = ?", (path,))
 
-            added = 0
-            updated = 0
-            unchanged = 0
-            for path, scanned_file in scanned.items():
-                old = existing.get(path)
-                if not force and old and old["content_hash"] == scanned_file.content_hash and not old["stale"]:
-                    unchanged += 1
-                    continue
-                self._replace_file(connection, scanned_file)
-                if old:
-                    updated += 1
-                else:
-                    added += 1
-            connection.commit()
+                added = 0
+                updated = 0
+                unchanged = 0
+                for path, scanned_file in scanned.items():
+                    old = existing.get(path)
+                    if not force and old and old["content_hash"] == scanned_file.content_hash and not old["stale"]:
+                        unchanged += 1
+                        continue
+                    fallback_reason = self._replace_file(connection, scanned_file)
+                    fallback_files += bool(fallback_reason)
+                    if old:
+                        updated += 1
+                    else:
+                        added += 1
+                connection.commit()
 
-        stats = self.get_index_stats()
-        stats.update(
+            stats = self.get_index_stats()
+            stats.update(
+                {
+                    "added_files": added,
+                    "updated_files": updated,
+                    "unchanged_files": unchanged,
+                    "removed_files": len(removed),
+                    "embedding_fallback_files": fallback_files,
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 3),
+                }
+            )
+            self._last_refresh_completed = time.monotonic()
+        self.telemetry.record(
             {
+                "operation": "index_sync",
+                "status": "degraded" if fallback_files else "ok",
+                "force": bool(force),
+                "duration_ms": stats["duration_ms"],
                 "added_files": added,
                 "updated_files": updated,
                 "unchanged_files": unchanged,
                 "removed_files": len(removed),
-                "duration_ms": round((time.perf_counter() - started) * 1000, 3),
+                "embedding_fallback_files": fallback_files,
             }
         )
         return stats
@@ -203,8 +282,9 @@ class RepositoryIndex:
             overlap=self.config.chunk_overlap,
         )
         embeddings = None
-        if self.embedding_provider and chunks:
-            embeddings = self.embedding_provider.embed([chunk.content for chunk in chunks])
+        fallback_reason = ""
+        if chunks:
+            embeddings, fallback_reason = self._embedding_vectors([chunk.content for chunk in chunks])
         connection.execute("DELETE FROM files WHERE path = ?", (scanned_file.path,))
         indexed_at = chunks[0].indexed_at if chunks else ""
         connection.execute(
@@ -232,6 +312,7 @@ class RepositoryIndex:
                     embedding_json,
                 ),
             )
+        return fallback_reason
 
     def index_file(self, path):
         self._check_enabled()
@@ -250,7 +331,11 @@ class RepositoryIndex:
         with self._connect(create=False) as connection:
             cursor = connection.execute("UPDATE files SET stale = 1 WHERE path = ?", (relative,))
             connection.commit()
-            return cursor.rowcount > 0
+            invalidated = cursor.rowcount > 0
+        if invalidated:
+            self._last_refresh_completed = 0.0
+            self.telemetry.record({"operation": "index_invalidate", "status": "ok", "path": relative})
+        return invalidated
 
     def remove_file(self, path):
         relative = self._relative_path(path)
@@ -270,38 +355,106 @@ class RepositoryIndex:
         query = str(query).strip()
         if not query:
             raise ValueError("query must not be empty")
+        if len(query) > self.config.max_query_chars:
+            raise ValueError(f"query must not exceed {self.config.max_query_chars} characters")
         top_k = self.config.top_k if top_k is None else int(top_k)
         if top_k < 1 or top_k > 20:
             raise ValueError("top_k must be in [1, 20]")
         path_glob = self._validate_glob(path_glob)
-        self.refresh_index()
+        query_hash = "sha256:" + hashlib.sha256(query.encode("utf-8")).hexdigest()
+        wait_seconds = max(0.0, self.config.concurrency_wait_ms / 1000)
+        if not self._search_slots.acquire(timeout=wait_seconds):
+            metadata = self._record_search(
+                status="rejected",
+                query_hash=query_hash,
+                top_k=top_k,
+                path_glob=path_glob,
+                duration_ms=round(wait_seconds * 1000, 3),
+                error_code=RetrievalBusyError.code,
+            )
+            self._operation_state.last_search_metadata = metadata
+            raise RetrievalBusyError("repository retrieval is busy; retry after the current searches finish")
 
-        with self._connect(create=False) as connection:
-            rows = [dict(row) for row in connection.execute("SELECT * FROM chunks ORDER BY path, start_line, symbol_name")]
-        if path_glob:
-            rows = [row for row in rows if fnmatch(row["path"], path_glob)]
-        if not rows:
-            return []
+        started = time.perf_counter()
+        fallback_reason = ""
+        try:
+            refresh_stats = self._refresh_for_search()
+            if refresh_stats.get("embedding_fallback_files"):
+                fallback_reason = "embedding_index_fallback"
 
-        lexical_scores = self._lexical_scores(query, rows)
-        semantic_scores = self._semantic_scores(query, rows)
-        lexical_max = max(lexical_scores) if lexical_scores else 0.0
-        semantic_max = max(semantic_scores) if semantic_scores else 0.0
-        ranked = []
-        for index, row in enumerate(rows):
-            lexical = lexical_scores[index]
-            semantic = semantic_scores[index] if semantic_scores else None
-            lexical_normalized = lexical / lexical_max if lexical_max else 0.0
-            semantic_normalized = semantic / semantic_max if semantic is not None and semantic_max else 0.0
-            if semantic is None:
-                score = lexical_normalized
-            else:
-                score = self.config.hybrid_alpha * semantic_normalized + (1 - self.config.hybrid_alpha) * lexical_normalized
-            if score <= 0:
-                continue
-            ranked.append((score, lexical, semantic, row))
-        ranked.sort(key=lambda item: (-item[0], item[3]["path"], item[3]["start_line"], item[3]["symbol_name"]))
-        return [self._result(row, score, lexical, semantic) for score, lexical, semantic, row in ranked[:top_k]]
+            with self._connect(create=False) as connection:
+                rows = [
+                    dict(row)
+                    for row in connection.execute("SELECT * FROM chunks ORDER BY path, start_line, symbol_name")
+                ]
+            if path_glob:
+                rows = [row for row in rows if fnmatch(row["path"], path_glob)]
+            if not rows:
+                metadata = self._record_search(
+                    status="degraded" if fallback_reason else "ok",
+                    query_hash=query_hash,
+                    top_k=top_k,
+                    path_glob=path_glob,
+                    duration_ms=round((time.perf_counter() - started) * 1000, 3),
+                    result_count=0,
+                    fallback_reason=fallback_reason,
+                )
+                self._operation_state.last_search_metadata = metadata
+                return []
+
+            lexical_scores = self._lexical_scores(query, rows)
+            semantic_scores, semantic_fallback = self._semantic_scores(query, rows)
+            fallback_reason = fallback_reason or semantic_fallback
+            lexical_max = max(lexical_scores) if lexical_scores else 0.0
+            semantic_max = max(semantic_scores) if semantic_scores else 0.0
+            ranked = []
+            for index, row in enumerate(rows):
+                lexical = lexical_scores[index]
+                semantic = semantic_scores[index] if semantic_scores else None
+                lexical_normalized = lexical / lexical_max if lexical_max else 0.0
+                semantic_normalized = semantic / semantic_max if semantic is not None and semantic_max else 0.0
+                if semantic is None:
+                    score = lexical_normalized
+                else:
+                    score = (
+                        self.config.hybrid_alpha * semantic_normalized
+                        + (1 - self.config.hybrid_alpha) * lexical_normalized
+                    )
+                if score <= 0:
+                    continue
+                ranked.append((score, lexical, semantic, row))
+            ranked.sort(
+                key=lambda item: (-item[0], item[3]["path"], item[3]["start_line"], item[3]["symbol_name"])
+            )
+            results = [
+                self._result(row, score, lexical, semantic)
+                for score, lexical, semantic, row in ranked[:top_k]
+            ]
+            metadata = self._record_search(
+                status="degraded" if fallback_reason else "ok",
+                query_hash=query_hash,
+                top_k=top_k,
+                path_glob=path_glob,
+                duration_ms=round((time.perf_counter() - started) * 1000, 3),
+                result_count=len(results),
+                fallback_reason=fallback_reason,
+            )
+            self._operation_state.last_search_metadata = metadata
+            return results
+        except Exception as exc:
+            metadata = self._record_search(
+                status="error",
+                query_hash=query_hash,
+                top_k=top_k,
+                path_glob=path_glob,
+                duration_ms=round((time.perf_counter() - started) * 1000, 3),
+                fallback_reason=fallback_reason,
+                error_code=getattr(exc, "code", "repository_retrieval_failed"),
+            )
+            self._operation_state.last_search_metadata = metadata
+            raise
+        finally:
+            self._search_slots.release()
 
     def _result(self, row, score, lexical, semantic):
         content = row["content"]
@@ -392,17 +545,68 @@ class RepositoryIndex:
         right_norm = math.sqrt(sum(value * value for value in right.values()))
         return numerator / (left_norm * right_norm) if left_norm and right_norm else 0.0
 
-    def _semantic_scores(self, query, rows):
+    def _embedding_vectors(self, texts):
         if not self.embedding_provider:
-            return []
-        query_vector = self.embedding_provider.embed([query])[0]
+            reason = "embedding_provider_unavailable" if self.embedding_fallback else ""
+            return None, reason
+        if not self.embedding_circuit.before_call():
+            return None, "embedding_circuit_open"
+        try:
+            vectors = self.embedding_provider.embed(texts)
+        except Exception as exc:
+            self.embedding_circuit.record_failure(exc)
+            return None, f"embedding_error:{type(exc).__name__}"
+        self.embedding_circuit.record_success()
+        return vectors, ""
+
+    def _semantic_scores(self, query, rows):
+        vectors, fallback_reason = self._embedding_vectors([query])
+        if vectors is None:
+            return [], fallback_reason
+        query_vector = vectors[0]
         scores = []
         for row in rows:
             if not row["embedding_json"]:
                 scores.append(0.0)
                 continue
             scores.append(self._cosine_dense(query_vector, json.loads(row["embedding_json"])))
-        return scores
+        return scores, fallback_reason
+
+    def _record_search(
+        self,
+        *,
+        status,
+        query_hash,
+        top_k,
+        path_glob,
+        duration_ms,
+        result_count=0,
+        fallback_reason="",
+        error_code="",
+    ):
+        return self.telemetry.record(
+            {
+                "operation": "search",
+                "status": status,
+                "query_hash": query_hash,
+                "top_k": top_k,
+                "path_glob": path_glob or "",
+                "duration_ms": duration_ms,
+                "result_count": result_count,
+                "fallback_used": bool(fallback_reason),
+                "fallback_reason": fallback_reason,
+                "error_code": error_code,
+            }
+        )
+
+    def get_last_search_metadata(self):
+        return getattr(self._operation_state, "last_search_metadata", None)
+
+    def get_observability_snapshot(self):
+        return {
+            "telemetry": self.telemetry.snapshot(),
+            "embedding_circuit": self.embedding_circuit.snapshot(),
+        }
 
     @staticmethod
     def _cosine_dense(left, right):

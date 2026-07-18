@@ -37,15 +37,22 @@ class RepositorySearchTool:
                 path_glob=arguments.get("path_glob"),
             )
         except RepositoryRetrievalError as exc:
-            return self._error(exc.code, str(exc))
+            return self._error(exc.code, str(exc), self.index.get_last_search_metadata())
         except (TypeError, ValueError) as exc:
             return self._error("invalid_arguments", str(exc))
-        return {"ok": True, "results": results}
+        return {
+            "ok": True,
+            "results": results,
+            "metadata": self.index.get_last_search_metadata(),
+        }
 
     def mark_changed(self, path):
         """Mark a file stale after a successful write tool call."""
         return self.index.invalidate_file(path)
 
     @staticmethod
-    def _error(code, message):
-        return {"ok": False, "error": {"code": code, "message": message}}
+    def _error(code, message, metadata=None):
+        payload = {"ok": False, "error": {"code": code, "message": message}}
+        if metadata:
+            payload["metadata"] = metadata
+        return payload

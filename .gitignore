@@ -11,4 +11,5 @@ dist/
 .repo-rag/
 .env
 .env.*
+!.env.example
 .DS_Store

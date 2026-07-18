@@ -1,4 +1,5 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -8,6 +9,7 @@ from repo_rag import (
     RepositoryIndexConfig,
     RepositoryScanner,
     RepositorySearchTool,
+    RetrievalBusyError,
     RetrievalPathError,
     ScannedFile,
     chunk_file,
@@ -184,3 +186,96 @@ def test_cli_build_and_search_emit_json(tmp_path, capsys):
     assert main(["search", "background worker", "--cwd", str(tmp_path), "--top-k", "1"]) == 0
     search_output = json.loads(capsys.readouterr().out)
     assert search_output[0]["path"] == "worker.py"
+
+
+def test_search_rejects_oversized_query_and_busy_capacity(tmp_path):
+    (tmp_path / "app.py").write_text("def alpha():\n    return True\n", encoding="utf-8")
+    index = make_index(tmp_path, max_query_chars=8, max_concurrent_searches=1, concurrency_wait_ms=0)
+    index.build_index()
+
+    with pytest.raises(ValueError, match="must not exceed"):
+        index.search("query that is too long")
+
+    assert index._search_slots.acquire(timeout=0)
+    try:
+        with pytest.raises(RetrievalBusyError):
+            index.search("alpha")
+    finally:
+        index._search_slots.release()
+
+    snapshot = index.get_observability_snapshot()
+    assert snapshot["telemetry"]["busy_rejections"] == 1
+
+
+class FailingEmbeddingProvider:
+    identity = "fake:timeout"
+
+    def __init__(self):
+        self.calls = 0
+
+    def embed(self, texts):
+        self.calls += 1
+        raise TimeoutError("embedding timeout")
+
+
+def test_embedding_failure_degrades_to_lexical_and_opens_circuit(tmp_path):
+    (tmp_path / "service.py").write_text("def payment_gateway():\n    return True\n", encoding="utf-8")
+    provider = FailingEmbeddingProvider()
+    config = RepositoryIndexConfig(
+        index_dir=".repo-rag/index",
+        embedding_provider="fake",
+        embedding_failure_threshold=2,
+        embedding_cooldown_seconds=60,
+    )
+    index = RepositoryIndex(tmp_path, config, embedding_provider=provider)
+
+    built = index.build_index()
+    first = index.search("payment", top_k=1)
+    second = index.search("payment", top_k=1)
+
+    assert built["embedding_fallback_files"] == 1
+    assert first[0]["path"] == "service.py"
+    assert second[0]["path"] == "service.py"
+    assert provider.calls == 2
+    snapshot = index.get_observability_snapshot()
+    assert snapshot["embedding_circuit"]["state"] == "open"
+    assert snapshot["telemetry"]["fallback_count"] == 2
+
+
+def test_concurrent_searches_share_wal_index_and_emit_telemetry(tmp_path):
+    for number in range(4):
+        (tmp_path / f"worker_{number}.py").write_text(
+            f"def worker_{number}():\n    return 'ready'\n",
+            encoding="utf-8",
+        )
+    index = make_index(
+        tmp_path,
+        max_concurrent_searches=4,
+        concurrency_wait_ms=2000,
+        refresh_min_interval_ms=1000,
+    )
+    index.build_index()
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(lambda _: index.search("worker ready", top_k=2), range(12)))
+
+    assert all(result for result in results)
+    with index._connect(create=False) as connection:
+        assert connection.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
+    snapshot = index.get_observability_snapshot()
+    assert snapshot["telemetry"]["total_searches"] == 12
+    assert snapshot["telemetry"]["successful_searches"] == 12
+    assert snapshot["telemetry"]["failed_searches"] == 0
+
+
+def test_tool_response_exposes_traceable_search_metadata(tmp_path):
+    (tmp_path / "app.py").write_text("def searchable_symbol():\n    return True\n", encoding="utf-8")
+    index = make_index(tmp_path)
+    index.build_index()
+
+    payload = RepositorySearchTool(index).execute({"query": "searchable symbol", "top_k": 1})
+
+    assert payload["ok"] is True
+    assert payload["metadata"]["operation"] == "search"
+    assert payload["metadata"]["query_hash"].startswith("sha256:")
+    assert "searchable symbol" not in json.dumps(payload["metadata"])
